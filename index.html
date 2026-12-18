@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Test scan – billetterie ESJ</title>
+<style>
+  body { margin: 0; padding: 20px; font-family: -apple-system, Roboto, sans-serif; background: #FBF6F6; color: #282728; }
+  h1 { font-size: 20px; color: #0F2B40; margin: 0 0 6px; }
+  h2 { font-size: 16px; color: #0F2B40; margin: 24px 0 8px; }
+  p { font-size: 14px; line-height: 1.5; margin: 0 0 10px; }
+  button { width: 100%; min-height: 50px; border: none; border-radius: 10px; background: #E3182C; color: #fff; font-size: 16px; font-weight: 700; margin-top: 8px; }
+  button.second { background: #0F2B40; }
+  input { width: 100%; box-sizing: border-box; min-height: 46px; padding: 10px; font-size: 14px; border: 1px solid #B9B4B4; border-radius: 8px; }
+  video { width: 100%; margin-top: 12px; border-radius: 12px; background: #0F2B40; aspect-ratio: 3 / 4; object-fit: cover; }
+  .bandeau { margin-top: 12px; padding: 12px 14px; border-radius: 10px; font-size: 15px; font-weight: 700; display: none; }
+  .ok { background: #1E7B4A; color: #fff; display: block; }
+  .ko { background: #E3182C; color: #fff; display: block; }
+  .info { background: #F6D3A5; color: #282728; display: block; }
+  pre { font-size: 12px; white-space: pre-wrap; word-break: break-word; background: #fff; padding: 12px; border-radius: 10px; }
+</style>
+</head>
+<body>
+  <h1>Test scan – billetterie ESJ</h1>
+  <p>Page de test du projet PR27-0021, hébergée hors Apps Script. Aucune donnée n'est enregistrée.</p>
+
+  <h2>1. Caméra et lecture de QR code</h2>
+  <button type="button" id="camera">Activer la caméra</button>
+  <div class="bandeau" id="res-camera"></div>
+  <video id="video" playsinline muted></video>
+  <div class="bandeau" id="res-qr"></div>
+
+  <h2>2. Appel à Apps Script</h2>
+  <p>Colle l'URL de la web app de test (elle se termine par /exec). Elle est gardée sur ce téléphone seulement.</p>
+  <input id="url" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+  <button type="button" class="second" id="appel">Tester l'appel Apps Script</button>
+  <div class="bandeau" id="res-appel"></div>
+
+  <h2>Informations</h2>
+  <pre id="infos"></pre>
+
+<script src="jsQR.js"></script>
+<script>
+  var $ = function (id) { return document.getElementById(id); };
+  function ligne(t) { $('infos').textContent += t + '\n'; }
+  function bandeau(id, classe, texte) { var b = $(id); b.className = 'bandeau ' + classe; b.textContent = texte; }
+
+  ligne('Contexte sécurisé (HTTPS) : ' + window.isSecureContext);
+  ligne('Page dans un cadre (iframe) : ' + (window.self !== window.top));
+  ligne('API caméra disponible : ' + !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia));
+  ligne('jsQR chargé : ' + (typeof window.jsQR === 'function'));
+  ligne('Navigateur : ' + navigator.userAgent);
+
+  // 1. Caméra + lecture QR (même méthode que l'outil de prêt v5 : jsQR sur la zone centrale)
+  var dernierCode = '';
+  $('camera').addEventListener('click', function () {
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+      .then(function (flux) {
+        var video = $('video');
+        video.srcObject = flux;
+        return video.play().then(function () {
+          bandeau('res-camera', 'ok', 'OK : la caméra fonctionne. Vise un QR code (n\'importe lequel).');
+          lire(video);
+        });
+      })
+      .catch(function (e) {
+        bandeau('res-camera', 'ko', 'ÉCHEC caméra : ' + e.name);
+        ligne('Erreur caméra : ' + e.name + ' – ' + e.message);
+      });
+  });
+
+  function lire(video) {
+    var toile = document.createElement('canvas');
+    var ctx = toile.getContext('2d', { willReadFrequently: true });
+    var taille = 480;
+    toile.width = taille; toile.height = taille;
+    function boucle() {
+      var w = video.videoWidth, h = video.videoHeight;
+      if (w && h) {
+        var cote = Math.min(w, h) * 0.75;
+        ctx.drawImage(video, (w - cote) / 2, (h - cote) / 2, cote, cote, 0, 0, taille, taille);
+        var r = window.jsQR(ctx.getImageData(0, 0, taille, taille).data, taille, taille, { inversionAttempts: 'dontInvert' });
+        if (r && r.data && r.data !== dernierCode) {
+          dernierCode = r.data;
+          bandeau('res-qr', 'ok', 'QR code lu : ' + r.data.slice(0, 80));
+        }
+      }
+      requestAnimationFrame(boucle);
+    }
+    boucle();
+  }
+
+  // 2. Appel Apps Script (GET simple, sans identifiants : passe les règles CORS)
+  try { $('url').value = localStorage.getItem('urlTest') || ''; } catch (e) {}
+  $('appel').addEventListener('click', function () {
+    var url = $('url').value.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(url)) {
+      bandeau('res-appel', 'ko', 'URL invalide : elle doit commencer par https://script.google.com/macros/s/ et finir par /exec');
+      return;
+    }
+    try { localStorage.setItem('urlTest', url); } catch (e) {}
+    bandeau('res-appel', 'info', 'Appel en cours…');
+    var debut = performance.now();
+    fetch(url + '?ping=1&code=' + encodeURIComponent(dernierCode || 'TEST'))
+      .then(function (r) { return r.json(); })
+      .then(function (json) {
+        var ms = Math.round(performance.now() - debut);
+        bandeau('res-appel', 'ok', 'OK : Apps Script a répondu en ' + ms + ' ms');
+        ligne('Réponse Apps Script (' + ms + ' ms) : ' + JSON.stringify(json));
+      })
+      .catch(function (e) {
+        bandeau('res-appel', 'ko', 'ÉCHEC appel : ' + e.name);
+        ligne('Erreur appel : ' + e.name + ' – ' + e.message);
+      });
+  });
+</script>
+</body>
+</html>
